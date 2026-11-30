@@ -20,6 +20,13 @@ class GecersizDurumHatasi(KatalogHatasi):
 class GameBase(ABC):
     GECERLI_DURUMLAR = ("draft", "published", "maintenance", "removed")
     GECERLI_PAKETLER = ("basic", "premium", "family")
+    IZINLI_GECISLER = {
+        "draft": ("published", "removed"),
+        "published": ("maintenance", "removed"),
+        "maintenance": ("published", "removed"),
+        "removed": (),
+    }
+    _olusturulan_sayisi = 0
 
     # Oyunu oluşturur, yeni oyun taslak ve sıfır oynanma ile başlar
     def __init__(self, game_id, title, genre, min_tier):
@@ -29,6 +36,7 @@ class GameBase(ABC):
         self.min_tier = min_tier
         self._play_count = 0
         self._status = "draft"
+        GameBase._olusturulan_sayisi += 1
 
     # Oyunun kimlik numarasını döndürür
     @property
@@ -38,9 +46,7 @@ class GameBase(ABC):
     # Kimlik numarasının pozitif tam sayı olmasını sağlar
     @game_id.setter
     def game_id(self, deger):
-        if not isinstance(deger, int) or deger <= 0:
-            raise GecersizOyunVerisiHatasi("Oyun ID pozitif tam sayı olmalı")
-        self._game_id = deger
+        self._game_id = self.pozitif_tamsayi_dogrula(deger, "Oyun ID")
 
     # Oyunun başlığını döndürür
     @property
@@ -50,9 +56,7 @@ class GameBase(ABC):
     # Başlığın boş olmayan bir metin olmasını sağlar
     @title.setter
     def title(self, deger):
-        if not isinstance(deger, str) or not deger.strip():
-            raise GecersizOyunVerisiHatasi("Oyun başlığı boş olamaz")
-        self._title = deger.strip()
+        self._title = self.metni_temizle(deger, "Oyun başlığı")
 
     # Oyunun türünü döndürür
     @property
@@ -62,9 +66,7 @@ class GameBase(ABC):
     # Türün boş olmamasını sağlar ve küçük harfle saklar
     @genre.setter
     def genre(self, deger):
-        if not isinstance(deger, str) or not deger.strip():
-            raise GecersizOyunVerisiHatasi("Oyun türü boş olamaz")
-        self._genre = deger.strip().lower()
+        self._genre = self.metni_temizle(deger, "Oyun türü").lower()
 
     # Oyunu oynamak için gereken en düşük paketi döndürür
     @property
@@ -88,12 +90,113 @@ class GameBase(ABC):
     def status(self):
         return self._status
 
+    # Durumu kurallara uygunsa değiştirir, değilse hata fırlatır
+    def _durum_degistir(self, yeni_durum):
+        if yeni_durum not in self.IZINLI_GECISLER[self._status]:
+            raise GecersizDurumHatasi(f"'{self._status}' durumundan '{yeni_durum}' durumuna geçilemez")
+        self._status = yeni_durum
+
+    # Oyunu yayına alır
+    def yayinla(self):
+        self._durum_degistir("published")
+
+    # Oyunu bakıma alır
+    def bakima_al(self):
+        self._durum_degistir("maintenance")
+
+    # Oyunu katalogdan kaldırır
+    def kaldir(self):
+        self._durum_degistir("removed")
+
+    # Oyunun şu an oynanabilir olup olmadığını döndürür
+    def oynanabilir_mi(self):
+        return self._status == "published"
+
+    # Oyunun oynanma sayısını bir artırır, sadece yayındaki oyun oynanabilir
+    def oynanma_sayisini_artir(self):
+        if not self.oynanabilir_mi():
+            raise GecersizDurumHatasi(f"'{self.title}' yayında değil, oynanamaz")
+        self._play_count += 1
+
+    # Oyunun bilgilerini sözlük olarak döndürür
+    def sozluge_cevir(self):
+        return {
+            "sinif": type(self).__name__,
+            "game_id": self.game_id,
+            "title": self.title,
+            "genre": self.genre,
+            "min_tier": self.min_tier,
+            "play_count": self.play_count,
+            "status": self.status,
+        }
+
+    # Sözlükteki bilgilerden ilgili alt sınıfın nesnesini oluşturur
+    @classmethod
+    def sozlukten_olustur(cls, veri):
+        alanlar = {anahtar: deger for anahtar, deger in veri.items() if anahtar not in ("sinif", "play_count", "status")}
+        oyun = cls(**alanlar)
+        oyun._play_count = cls.negatif_olmayan_tamsayi_dogrula(veri.get("play_count", 0), "Oynanma sayısı")
+        status = veri.get("status", "draft")
+        if status not in cls.GECERLI_DURUMLAR:
+            raise GecersizOyunVerisiHatasi(f"Geçersiz durum: {status}")
+        oyun._status = status
+        return oyun
+
+    # Şimdiye kadar oluşturulan oyun nesnesi sayısını döndürür
+    @classmethod
+    def olusturulan_sayisi(cls):
+        return GameBase._olusturulan_sayisi
+
+    # Metnin boş olmadığını kontrol eder ve kırpılmış hâlini döndürür
+    @staticmethod
+    def metni_temizle(deger, alan_adi):
+        if not isinstance(deger, str) or not deger.strip():
+            raise GecersizOyunVerisiHatasi(f"{alan_adi} boş olamaz")
+        return deger.strip()
+
+    # Değerin pozitif tam sayı olduğunu kontrol eder
+    @staticmethod
+    def pozitif_tamsayi_dogrula(deger, alan_adi):
+        if isinstance(deger, bool) or not isinstance(deger, int) or deger <= 0:
+            raise GecersizOyunVerisiHatasi(f"{alan_adi} pozitif tam sayı olmalı")
+        return deger
+
+    # Değerin negatif olmayan tam sayı olduğunu kontrol eder
+    @staticmethod
+    def negatif_olmayan_tamsayi_dogrula(deger, alan_adi):
+        if isinstance(deger, bool) or not isinstance(deger, int) or deger < 0:
+            raise GecersizOyunVerisiHatasi(f"{alan_adi} negatif olamaz")
+        return deger
+
+    # Oyunun kısa metin gösterimini döndürür
+    def __str__(self):
+        return f"[{self.game_id}] {self.title} ({self.oyun_turu()}, {self.genre}) - {self.status}"
+
+    # Oyunun geliştirici için gösterimini döndürür
+    def __repr__(self):
+        return f"{type(self).__name__}(game_id={self.game_id}, title='{self.title}')"
+
+    # İki oyunu kimlik numarasına göre karşılaştırır
+    def __eq__(self, diger):
+        if not isinstance(diger, GameBase):
+            return NotImplemented
+        return self.game_id == diger.game_id
+
+    # Oyunun eşitlikle uyumlu özet değerini döndürür
+    def __hash__(self):
+        return hash(self.game_id)
+
+    # Oyunun tür adını döndürür
+    @abstractmethod
+    def oyun_turu(self):
+        pass
+
     # Oyunu kendi türüne göre tanıtan metni döndürür
     @abstractmethod
     def tanit(self):
         pass
 
-    # Oyunun tür adını döndürür
+    # Oyunun akıcı oynanması için gereken internet hızını (Mbps) döndürür
     @abstractmethod
-    def oyun_turu(self):
+    def gereken_bant_genisligi(self):
         pass
