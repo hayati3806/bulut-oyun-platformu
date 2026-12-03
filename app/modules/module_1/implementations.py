@@ -1,4 +1,4 @@
-from .base import GameBase, GecersizOyunVerisiHatasi
+from .base import GameBase, GecersizOyunVerisiHatasi, GecersizDurumHatasi
 
 
 # Tek kişilik, bölümlerden oluşan oyunları temsil eder
@@ -135,3 +135,72 @@ class VirtualRealityGame(GameBase):
         veri = super().sozluge_cevir()
         veri["gerekli_gozluk"] = self.gerekli_gozluk
         return veri
+
+
+# Katalogdaki iş kurallarını yöneten servis sınıfı
+class KatalogServisi:
+    OYUN_SINIFLARI = {
+        "tek": SinglePlayerGame,
+        "coklu": MultiplayerGame,
+        "vr": VirtualRealityGame,
+    }
+    GUNCELLENEBILIR_ALANLAR = ("title", "genre", "min_tier", "bolum_sayisi", "en_fazla_oyuncu", "gerekli_gozluk")
+
+    # Servisi verilen depo ile oluşturur
+    def __init__(self, depo):
+        self._depo = depo
+
+    # Servisin kullandığı depoyu döndürür
+    @property
+    def depo(self):
+        return self._depo
+
+    # Hazır oluşturulmuş bir oyunu kataloğa ekler
+    def oyun_ekle(self, oyun):
+        return self._depo.ekle(oyun)
+
+    # Tür kısaltmasına göre doğru sınıftan oyun oluşturup kataloğa ekler
+    def oyun_olustur(self, tur_kodu, **veri):
+        oyun_sinifi = self.OYUN_SINIFLARI.get(tur_kodu)
+        if oyun_sinifi is None:
+            raise GecersizOyunVerisiHatasi(f"Bilinmeyen oyun türü: {tur_kodu}")
+        return self.oyun_ekle(oyun_sinifi(**veri))
+
+    # Kimlik numarasına göre oyunu döndürür
+    def oyun_getir(self, game_id):
+        return self._depo.id_ile_bul(game_id)
+
+    # Oyunun verilen alanlarını günceller, kaldırılmış oyun güncellenemez
+    def oyun_guncelle(self, game_id, **degisiklikler):
+        oyun = self.oyun_getir(game_id)
+        if oyun.status == "removed":
+            raise GecersizDurumHatasi("Kaldırılmış oyun güncellenemez")
+        for alan, deger in degisiklikler.items():
+            if alan not in self.GUNCELLENEBILIR_ALANLAR or not hasattr(oyun, alan):
+                raise GecersizOyunVerisiHatasi(f"'{alan}' alanı bu oyunda güncellenemez")
+            setattr(oyun, alan, deger)
+        return oyun
+
+    # Oyunu yayına alır
+    def oyun_yayinla(self, game_id):
+        oyun = self.oyun_getir(game_id)
+        oyun.yayinla()
+        return oyun
+
+    # Oyunu bakıma alır
+    def oyunu_bakima_al(self, game_id):
+        oyun = self.oyun_getir(game_id)
+        oyun.bakima_al()
+        return oyun
+
+    # Oyunu katalogdan kaldırır
+    def oyunu_kaldir(self, game_id):
+        oyun = self.oyun_getir(game_id)
+        oyun.kaldir()
+        return oyun
+
+    # Oyun katalogda varsa ve yayındaysa True döndürür (Oturum modülü kullanır)
+    def yayinda_mi(self, game_id):
+        if not self._depo.var_mi(game_id):
+            return False
+        return self._depo.id_ile_bul(game_id).oynanabilir_mi()
