@@ -19,6 +19,13 @@ class GecersizOturumDurumuHatasi(OturumHatasi):
 # Butun oturum turlerinin ortak soyut sinifi
 class GameSessionBase(ABC):
     GECERLI_DURUMLAR = ["queued", "running", "paused", "finished"]
+    IZINLI_GECISLER = {
+        "queued": ["running"],
+        "running": ["paused", "finished"],
+        "paused": ["running", "finished"],
+        "finished": [],
+    }
+    _olusturulan_sayisi = 0
 
     def __init__(self, session_id, player_id, game_id, duration_minutes=0, status="queued"):
         self.session_id = session_id
@@ -26,6 +33,7 @@ class GameSessionBase(ABC):
         self.game_id = game_id
         self.duration_minutes = duration_minutes
         self.status = status
+        GameSessionBase._olusturulan_sayisi += 1
 
     @property
     def session_id(self):
@@ -81,7 +89,7 @@ class GameSessionBase(ABC):
 
     @status.setter
     def status(self, deger):
-        if deger not in self.GECERLI_DURUMLAR:
+        if not self.durum_gecerli_mi(deger):
             raise GecersizOturumDurumuHatasi(f"Gecersiz durum: {deger}")
         self._status = deger
 
@@ -95,5 +103,102 @@ class GameSessionBase(ABC):
     def tanit(self):
         pass
 
+    # Oturum turunun adini dondurur
+    @abstractmethod
+    def tur_adi(self):
+        pass
+
+    # Durumu kontrol ederek yeni duruma gecirir
+    def _durum_degistir(self, yeni_durum):
+        if not self.gecis_mumkun_mu(self.status, yeni_durum):
+            raise GecersizOturumDurumuHatasi(
+                f"{self.status} durumundan {yeni_durum} durumuna gecilemez."
+            )
+        self._status = yeni_durum
+
+    # Sirada bekleyen oturumu calistirir
+    def baslat(self):
+        self._durum_degistir("running")
+
+    # Calisan oturumu duraklatir
+    def duraklat(self):
+        self._durum_degistir("paused")
+
+    # Duraklatilmis oturumu tekrar calistirir
+    def devam_et(self):
+        if self.status != "paused":
+            raise GecersizOturumDurumuHatasi("Sadece duraklatilmis oturum devam ettirilebilir.")
+        self._durum_degistir("running")
+
+    # Oturumu tamamen bitirir
+    def bitir(self):
+        self._durum_degistir("finished")
+
+    # Sadece calisan oturuma oynama suresi ekler
+    def sure_ekle(self, dakika):
+        if self.status != "running":
+            raise GecersizOturumDurumuHatasi("Sure sadece calisan oturuma eklenebilir.")
+        if not isinstance(dakika, (int, float)) or isinstance(dakika, bool) or dakika <= 0:
+            raise GecersizOturumVerisiHatasi("Eklenecek sure pozitif sayi olmali.")
+        self.duration_minutes = self.duration_minutes + dakika
+
+    def aktif_mi(self):
+        return self.status in ("running", "paused")
+
+    def bitti_mi(self):
+        return self.status == "finished"
+
+    def saat_cinsinden_sure(self):
+        return self.dakikayi_saate_cevir(self.duration_minutes)
+
+    # Oturumu sozluk olarak dondurur
+    def sozluge_cevir(self):
+        return {
+            "tur": self.tur_adi(),
+            "session_id": self.session_id,
+            "player_id": self.player_id,
+            "game_id": self.game_id,
+            "duration_minutes": self.duration_minutes,
+            "status": self.status,
+        }
+
+    # Sozlukteki verilerden oturum nesnesi olusturur
+    @classmethod
+    def sozlukten_olustur(cls, veri):
+        veri = dict(veri)
+        veri.pop("tur", None)
+        return cls(**veri)
+
+    @classmethod
+    def olusturulan_sayisi(cls):
+        return GameSessionBase._olusturulan_sayisi
+
+    @classmethod
+    def sayaci_sifirla(cls):
+        GameSessionBase._olusturulan_sayisi = 0
+
+    @staticmethod
+    def durum_gecerli_mi(durum):
+        return durum in GameSessionBase.GECERLI_DURUMLAR
+
+    @staticmethod
+    def gecis_mumkun_mu(eski, yeni):
+        return yeni in GameSessionBase.IZINLI_GECISLER.get(eski, [])
+
+    @staticmethod
+    def dakikayi_saate_cevir(dakika):
+        return round(dakika / 60, 2)
+
     def __str__(self):
         return f"Oturum #{self.session_id} | oyuncu: {self.player_id} | oyun: {self.game_id} | durum: {self.status}"
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(session_id={self.session_id}, status='{self.status}')"
+
+    def __eq__(self, diger):
+        if not isinstance(diger, GameSessionBase):
+            return False
+        return self.session_id == diger.session_id
+
+    def __hash__(self):
+        return hash(self.session_id)
