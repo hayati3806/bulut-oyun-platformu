@@ -204,3 +204,58 @@ class KatalogServisi:
         if not self._depo.var_mi(game_id):
             return False
         return self._depo.id_ile_bul(game_id).oynanabilir_mi()
+
+    # Oyunun bir kez oynandığını kaydeder (Oturum bitince çağrılır)
+    def oynanma_kaydet(self, game_id):
+        oyun = self.oyun_getir(game_id)
+        oyun.oynanma_sayisini_artir()
+        return oyun.play_count
+
+    # Belirtilen türdeki oyunları, istenirse sadece yayındakileri listeler
+    def ture_gore_listele(self, genre, sadece_yayindakiler=False):
+        oyunlar = self._depo.ture_gore_filtrele(genre)
+        if sadece_yayindakiler:
+            oyunlar = [oyun for oyun in oyunlar if oyun.oynanabilir_mi()]
+        return sorted(oyunlar, key=lambda oyun: oyun.title)
+
+    # Başlığında verilen kelime geçen oyunları bulur (büyük-küçük harf duyarsız)
+    def basliga_gore_ara(self, kelime):
+        kelime = GameBase.metni_temizle(kelime, "Arama kelimesi").lower()
+        return [oyun for oyun in self._depo.tumunu_getir() if kelime in oyun.title.lower()]
+
+    # Verilen pakete sahip oyuncunun oynayabileceği yayındaki oyunları döndürür
+    def pakete_uygun_oyunlar(self, paket):
+        if paket not in GameBase.GECERLI_PAKETLER:
+            raise GecersizOyunVerisiHatasi(f"Geçersiz paket: {paket}")
+        izinli = GameBase.GECERLI_PAKETLER[: GameBase.GECERLI_PAKETLER.index(paket) + 1]
+        return [oyun for oyun in self._depo.duruma_gore_filtrele("published") if oyun.min_tier in izinli]
+
+    # En çok oynanan oyunları çoktan aza sıralı olarak döndürür
+    def en_cok_oynananlar(self, sinir=5):
+        sinir = GameBase.pozitif_tamsayi_dogrula(sinir, "Liste uzunluğu")
+        oyunlar = sorted(self._depo.tumunu_getir(), key=lambda oyun: oyun.play_count, reverse=True)
+        return oyunlar[:sinir]
+
+    # En çok oynanan oyunlar raporunu satır satır metin olarak üretir
+    def en_cok_oynananlar_raporu(self, sinir=5):
+        satirlar = ["--- En Çok Oynanan Oyunlar ---"]
+        for sira, oyun in enumerate(self.en_cok_oynananlar(sinir), start=1):
+            satirlar.append(f"{sira}. {oyun.title} ({oyun.oyun_turu()}) - {oyun.play_count} kez")
+        return "\n".join(satirlar)
+
+    # Her türde kaç oyun olduğunu ve toplam oynanma sayısını hesaplar
+    def tur_istatistikleri(self):
+        istatistik = {}
+        for oyun in self._depo.tumunu_getir():
+            girdi = istatistik.setdefault(oyun.genre, {"oyun_sayisi": 0, "oynanma": 0})
+            girdi["oyun_sayisi"] += 1
+            girdi["oynanma"] += oyun.play_count
+        return istatistik
+
+    # Her oyunun kendi tanit() metoduyla tanıtıldığı katalog özetini döndürür
+    def katalog_ozeti(self):
+        return [oyun.tanit() for oyun in self._depo.tumunu_getir()]
+
+    # Yayındaki oyunların türlerine göre gereken internet hızlarını döndürür
+    def bant_genisligi_raporu(self):
+        return {oyun.title: oyun.gereken_bant_genisligi() for oyun in self._depo.duruma_gore_filtrele("published")}
