@@ -9,6 +9,7 @@ from .implementations import (
     HighQualitySession,
     LowLatencySession,
 )
+from .repository import OturumDeposu
 
 __all__ = [
     "GameSessionBase",
@@ -18,4 +19,5 @@ __all__ = [
     "StandardSession",
     "HighQualitySession",
     "LowLatencySession",
+    "OturumDeposu",
 ]
