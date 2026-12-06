@@ -212,5 +212,198 @@ class TestDurumGecisleri(unittest.TestCase):
         self.assertEqual(self.oyun.play_count, 2)
 
 
+# Oyun deposunun ekleme, silme, bulma ve filtreleme işlemlerini test eder
+class TestOyunDeposu(unittest.TestCase):
+
+    # Her testten önce üç oyun içeren bir depo hazırlar
+    def setUp(self):
+        self.depo = OyunDeposu()
+        for oyun in ornek_oyunlar_olustur():
+            self.depo.ekle(oyun)
+
+    # Eklenen oyunların sayısını ve varlığını kontrol eder
+    def test_ekleme_ve_uzunluk(self):
+        self.assertEqual(len(self.depo), 3)
+        self.assertIn(2, self.depo)
+        self.assertTrue(self.depo.var_mi(3))
+
+    # Aynı ID ile ikinci oyun eklenemediğini kontrol eder
+    def test_tekrarlanan_id(self):
+        with self.assertRaises(TekrarlananOyunHatasi):
+            self.depo.ekle(SinglePlayerGame(1, "Kopya", "aksiyon", "basic", 2))
+
+    # Oyun olmayan nesnenin eklenemediğini kontrol eder
+    def test_yanlis_tur_eklenemez(self):
+        with self.assertRaises(TypeError):
+            self.depo.ekle("oyun değil")
+
+    # ID ile oyun bulmayı kontrol eder
+    def test_id_ile_bul(self):
+        self.assertEqual(self.depo.id_ile_bul(2).title, "Arena Clash")
+
+    # Olmayan ID arandığında hata fırlatıldığını kontrol eder
+    def test_olmayan_oyunu_bul(self):
+        with self.assertRaises(OyunBulunamadiHatasi):
+            self.depo.id_ile_bul(99)
+
+    # Silme işleminin oyunu depodan çıkardığını kontrol eder
+    def test_sil(self):
+        removed = self.depo.sil(1)
+        self.assertEqual(removed.title, "Space Race")
+        self.assertNotIn(1, self.depo)
+        with self.assertRaises(OyunBulunamadiHatasi):
+            self.depo.sil(1)
+
+    # Türe göre filtrelemenin büyük-küçük harf duyarsız çalıştığını kontrol eder
+    def test_ture_gore_filtrele(self):
+        sonuc = self.depo.ture_gore_filtrele("Aksiyon")
+        self.assertEqual({oyun.game_id for oyun in sonuc}, {1, 2})
+
+    # Duruma göre filtrelemeyi kontrol eder
+    def test_duruma_gore_filtrele(self):
+        self.depo.id_ile_bul(1).yayinla()
+        self.assertEqual([oyun.game_id for oyun in self.depo.duruma_gore_filtrele("published")], [1])
+        self.assertEqual(len(self.depo.duruma_gore_filtrele("draft")), 2)
+
+    # Geçersiz durum adıyla filtrelemenin hata verdiğini kontrol eder
+    def test_gecersiz_durumla_filtre(self):
+        with self.assertRaises(ValueError):
+            self.depo.duruma_gore_filtrele("silindi")
+
+    # Paket seviyesine ve sınıfa göre filtrelemeyi kontrol eder
+    def test_pakete_ve_sinifa_gore_filtrele(self):
+        self.assertEqual(len(self.depo.pakete_gore_filtrele("premium")), 1)
+        self.assertEqual(len(self.depo.sinifa_gore_filtrele(VirtualRealityGame)), 1)
+        self.assertEqual(len(self.depo.sinifa_gore_filtrele(GameBase)), 3)
+
+    # Deponun temizlendiğini ve döngüyle gezilebildiğini kontrol eder
+    def test_dongu_ve_temizleme(self):
+        self.assertEqual(len(list(self.depo)), 3)
+        self.depo.temizle()
+        self.assertEqual(len(self.depo), 0)
+
+
+# Katalog servisinin iş kurallarını test eder
+class TestKatalogServisi(unittest.TestCase):
+
+    # Her testten önce üç oyunlu bir katalog servisi hazırlar
+    def setUp(self):
+        self.servis = KatalogServisi(OyunDeposu())
+        for oyun in ornek_oyunlar_olustur():
+            self.servis.oyun_ekle(oyun)
+
+    # Tür kısaltmasıyla doğru sınıftan oyun oluşturulduğunu kontrol eder
+    def test_oyun_olustur(self):
+        oyun = self.servis.oyun_olustur("coklu", game_id=10, title="Kart", genre="strateji", min_tier="basic", en_fazla_oyuncu=6)
+        self.assertIsInstance(oyun, MultiplayerGame)
+        self.assertIn(10, self.servis.depo)
+
+    # Bilinmeyen tür kısaltmasının hata verdiğini kontrol eder
+    def test_bilinmeyen_tur_kodu(self):
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.oyun_olustur("mobile", game_id=11, title="X", genre="y", min_tier="basic")
+
+    # Oyun bilgilerinin güncellendiğini kontrol eder
+    def test_oyun_guncelle(self):
+        self.servis.oyun_guncelle(1, title="Space Race 2", bolum_sayisi=20)
+        oyun = self.servis.oyun_getir(1)
+        self.assertEqual(oyun.title, "Space Race 2")
+        self.assertEqual(oyun.bolum_sayisi, 20)
+
+    # Oyunda olmayan alanın güncellenemediğini kontrol eder
+    def test_yanlis_alan_guncellenemez(self):
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.oyun_guncelle(1, en_fazla_oyuncu=10)
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.oyun_guncelle(1, play_count=100)
+
+    # Kaldırılmış oyunun güncellenemediğini kontrol eder
+    def test_kaldirilan_oyun_guncellenemez(self):
+        self.servis.oyunu_kaldir(1)
+        with self.assertRaises(GecersizDurumHatasi):
+            self.servis.oyun_guncelle(1, title="Yeni")
+
+    # Yayına alma, bakıma alma ve kaldırma işlemlerini kontrol eder
+    def test_durum_islemleri(self):
+        self.assertEqual(self.servis.oyun_yayinla(1).status, "published")
+        self.assertEqual(self.servis.oyunu_bakima_al(1).status, "maintenance")
+        self.assertEqual(self.servis.oyunu_kaldir(1).status, "removed")
+
+    # yayinda_mi metodunun Oturum modülü için doğru cevap verdiğini kontrol eder
+    def test_yayinda_mi(self):
+        self.assertFalse(self.servis.yayinda_mi(1))
+        self.servis.oyun_yayinla(1)
+        self.assertTrue(self.servis.yayinda_mi(1))
+        self.assertFalse(self.servis.yayinda_mi(999))
+
+    # Oynanma kaydının sayacı artırdığını kontrol eder
+    def test_oynanma_kaydet(self):
+        self.servis.oyun_yayinla(2)
+        self.servis.oynanma_kaydet(2)
+        self.assertEqual(self.servis.oynanma_kaydet(2), 2)
+
+    # Yayında olmayan oyun için oynanma kaydedilemediğini kontrol eder
+    def test_yayinda_olmayan_oynanamaz(self):
+        with self.assertRaises(GecersizDurumHatasi):
+            self.servis.oynanma_kaydet(1)
+
+    # Türe göre listelemenin alfabetik ve filtreli çalıştığını kontrol eder
+    def test_ture_gore_listele(self):
+        basliklar = [oyun.title for oyun in self.servis.ture_gore_listele("aksiyon")]
+        self.assertEqual(basliklar, ["Arena Clash", "Space Race"])
+        self.servis.oyun_yayinla(1)
+        published = self.servis.ture_gore_listele("aksiyon", sadece_yayindakiler=True)
+        self.assertEqual([oyun.game_id for oyun in published], [1])
+
+    # Başlıkta arama yapmayı kontrol eder
+    def test_basliga_gore_ara(self):
+        self.assertEqual([oyun.game_id for oyun in self.servis.basliga_gore_ara("ARENA")], [2])
+        self.assertEqual(len(self.servis.basliga_gore_ara("a")), 3)
+        self.assertEqual(self.servis.basliga_gore_ara("zelda"), [])
+
+    # Boş kelimeyle arama yapılamadığını kontrol eder
+    def test_bos_kelimeyle_arama(self):
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.basliga_gore_ara("  ")
+
+    # Paket seviyesine göre oynanabilir oyunların listelendiğini kontrol eder
+    def test_pakete_uygun_oyunlar(self):
+        for game_id in (1, 2, 3):
+            self.servis.oyun_yayinla(game_id)
+        self.assertEqual(len(self.servis.pakete_uygun_oyunlar("basic")), 1)
+        self.assertEqual(len(self.servis.pakete_uygun_oyunlar("premium")), 2)
+        self.assertEqual(len(self.servis.pakete_uygun_oyunlar("family")), 3)
+
+    # En çok oynanan oyunların doğru sıralandığını kontrol eder
+    def test_en_cok_oynananlar(self):
+        self.servis.oyun_yayinla(1)
+        self.servis.oyun_yayinla(2)
+        for _ in range(3):
+            self.servis.oynanma_kaydet(2)
+        self.servis.oynanma_kaydet(1)
+        en_iyiler = self.servis.en_cok_oynananlar(2)
+        self.assertEqual([oyun.game_id for oyun in en_iyiler], [2, 1])
+        self.assertIn("1. Arena Clash", self.servis.en_cok_oynananlar_raporu(2))
+
+    # Tür istatistiklerinin doğru hesaplandığını kontrol eder
+    def test_tur_istatistikleri(self):
+        self.servis.oyun_yayinla(1)
+        self.servis.oynanma_kaydet(1)
+        istatistik = self.servis.tur_istatistikleri()
+        self.assertEqual(istatistik["aksiyon"], {"oyun_sayisi": 2, "oynanma": 1})
+        self.assertEqual(istatistik["macera"]["oyun_sayisi"], 1)
+
+    # Katalog özetinde her oyunun kendi tanıtımının kullanıldığını kontrol eder
+    def test_katalog_ozeti(self):
+        ozet = self.servis.katalog_ozeti()
+        self.assertEqual(len(ozet), 3)
+        self.assertIn("VR", ozet[2])
+
+    # Bant genişliği raporunun sadece yayındaki oyunları içerdiğini kontrol eder
+    def test_bant_genisligi_raporu(self):
+        self.servis.oyun_yayinla(3)
+        self.assertEqual(self.servis.bant_genisligi_raporu(), {"Deep Ocean VR": 50})
+
+
 if __name__ == "__main__":
     unittest.main()
