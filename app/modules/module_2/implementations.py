@@ -1,5 +1,6 @@
 from .base import (
     GameSessionBase,
+    OturumHatasi,
     GecersizOturumVerisiHatasi,
     GecersizOturumDurumuHatasi,
 )
@@ -167,3 +168,153 @@ class LowLatencySession(GameSessionBase):
         if gecikme <= 50:
             return 0.02
         return 0.0
+
+
+# Oturumlarla ilgili butun islemleri yoneten servis
+class OturumServisi:
+    OTURUM_TURLERI = {
+        "standard": StandardSession,
+        "high_quality": HighQualitySession,
+        "low_latency": LowLatencySession,
+    }
+    MAX_ES_ZAMANLI = 3
+
+    def __init__(self, depo, katalog_servisi):
+        self._depo = depo
+        self._katalog = katalog_servisi
+
+    # Katalogda yayinda olan oyun icin yeni oturum acar ve baslatir
+    def oturum_baslat(self, tur, player_id, game_id, **ek_ozellikler):
+        if tur not in self.OTURUM_TURLERI:
+            raise GecersizOturumVerisiHatasi(f"Bilinmeyen oturum turu: {tur}")
+        if not self._katalog.yayinda_mi(game_id):
+            raise OturumHatasi(f"{game_id} numarali oyun yayinda degil, oturum baslatilamaz.")
+        if self.es_zamanli_oturum_sayisi(player_id) >= self.MAX_ES_ZAMANLI:
+            raise OturumHatasi(f"{player_id} ayni anda en fazla {self.MAX_ES_ZAMANLI} oturum acabilir.")
+
+        sinif = self.OTURUM_TURLERI[tur]
+        oturum = sinif(self._depo.yeni_id(), player_id, game_id, **ek_ozellikler)
+        oturum.baslat()
+        self._depo.ekle(oturum)
+        return oturum
+
+    def _oturumu_getir(self, session_id):
+        oturum = self._depo.id_ile_bul(session_id)
+        if oturum is None:
+            raise OturumHatasi(f"{session_id} numarali oturum bulunamadi.")
+        return oturum
+
+    def oturum_duraklat(self, session_id):
+        oturum = self._oturumu_getir(session_id)
+        oturum.duraklat()
+        return oturum
+
+    def oturum_surdur(self, session_id):
+        oturum = self._oturumu_getir(session_id)
+        oturum.devam_et()
+        return oturum
+
+    # Oturumu bitirir ve katalogdaki oynanma sayisini arttirir
+    def oturum_bitir(self, session_id):
+        oturum = self._oturumu_getir(session_id)
+        oturum.bitir()
+        self._katalog.oynanma_kaydet(oturum.game_id)
+        return oturum
+
+    def sure_ekle(self, session_id, dakika):
+        oturum = self._oturumu_getir(session_id)
+        oturum.sure_ekle(dakika)
+        return oturum
+
+    def maliyet_hesapla(self, session_id):
+        return self._oturumu_getir(session_id).maliyet_hesapla()
+
+    # Bir oyuncunun tum oturumlarinin toplam maliyeti
+    def oyuncu_toplam_maliyet(self, player_id):
+        toplam = 0
+        for oturum in self._depo.oyuncuya_gore(player_id):
+            toplam += oturum.maliyet_hesapla()
+        return round(toplam, 2)
+
+    def oyuncu_gecmisi(self, player_id):
+        oturumlar = self._depo.oyuncuya_gore(player_id)
+        return sorted(oturumlar, key=lambda o: o.session_id)
+
+    def oyuncu_toplam_sure(self, player_id):
+        return sum(o.duration_minutes for o in self._depo.oyuncuya_gore(player_id))
+
+    # player_id verilirse sadece o oyuncunun aktif oturumlarini sayar
+    def es_zamanli_oturum_sayisi(self, player_id=None):
+        sayi = 0
+        for oturum in self._depo.tumu():
+            if not oturum.aktif_mi():
+                continue
+            if player_id is None or oturum.player_id == player_id:
+                sayi += 1
+        return sayi
+
+    def aktif_oturumlar(self):
+        return [o for o in self._depo.tumu() if o.aktif_mi()]
+
+    # Her oturumun kendi tanit metodu cagrilir
+    def tum_oturumlari_tanit(self):
+        return [oturum.tanit() for oturum in self._depo.tumu()]
+
+    # Her oturum kendi turune gore maliyet hesaplar
+    def maliyet_raporu(self):
+        rapor = {}
+        for oturum in self._depo.tumu():
+            rapor[oturum.session_id] = oturum.maliyet_hesapla()
+        return rapor
+
+    def toplam_gelir(self):
+        return round(sum(self.maliyet_raporu().values()), 2)
+
+    def en_pahali_oturum(self):
+        oturumlar = self._depo.tumu()
+        if len(oturumlar) == 0:
+            return None
+        return max(oturumlar, key=lambda o: o.maliyet_hesapla())
+
+    # Turlere gore kac oturum oldugunu sayar
+    def tur_dagilimi(self):
+        dagilim = {}
+        for oturum in self._depo.tumu():
+            tur = oturum.tur_adi()
+            dagilim[tur] = dagilim.get(tur, 0) + 1
+        return dagilim
+
+    # Oyuncunun acik kalan tum oturumlarini kapatir
+    def oyuncunun_oturumlarini_bitir(self, player_id):
+        bitenler = []
+        for oturum in self._depo.oyuncuya_gore(player_id):
+            if oturum.aktif_mi():
+                self.oturum_bitir(oturum.session_id)
+                bitenler.append(oturum)
+        return bitenler
+
+    def oturum_sil(self, session_id):
+        oturum = self._oturumu_getir(session_id)
+        if oturum.aktif_mi():
+            raise GecersizOturumDurumuHatasi("Aktif oturum silinemez, once bitirilmeli.")
+        self._depo.sil(session_id)
+
+    @classmethod
+    def desteklenen_turler(cls):
+        return list(cls.OTURUM_TURLERI.keys())
+
+    @classmethod
+    def tur_sinifi(cls, tur):
+        if tur not in cls.OTURUM_TURLERI:
+            raise GecersizOturumVerisiHatasi(f"Bilinmeyen oturum turu: {tur}")
+        return cls.OTURUM_TURLERI[tur]
+
+    @staticmethod
+    def para_formatla(tutar):
+        return f"{tutar:.2f} TL"
+
+    @staticmethod
+    def sure_formatla(dakika):
+        saat = int(dakika // 60)
+        kalan = int(dakika % 60)
+        return f"{saat} sa {kalan} dk"
