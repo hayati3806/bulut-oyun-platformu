@@ -1,3 +1,6 @@
+import json
+import os
+import tempfile
 import unittest
 
 from app.modules.module_1 import (
@@ -403,6 +406,61 @@ class TestKatalogServisi(unittest.TestCase):
     def test_bant_genisligi_raporu(self):
         self.servis.oyun_yayinla(3)
         self.assertEqual(self.servis.bant_genisligi_raporu(), {"Deep Ocean VR": 50})
+
+
+# Katalogdaki ek özellikleri (JSON, toplu işlem, çoklu filtre) test eder
+class TestKatalogEkOzellikler(unittest.TestCase):
+
+    # Her testten önce üç oyunlu bir katalog servisi hazırlar
+    def setUp(self):
+        self.servis = KatalogServisi(OyunDeposu())
+        for oyun in ornek_oyunlar_olustur():
+            self.servis.oyun_ekle(oyun)
+
+    # Kataloğun JSON'a kaydedilip başka bir servise aynen yüklendiğini kontrol eder
+    def test_json_aktar_ve_yukle(self):
+        self.servis.oyun_yayinla(2)
+        self.servis.oynanma_kaydet(2)
+        with tempfile.TemporaryDirectory() as klasor:
+            dosya_yolu = os.path.join(klasor, "katalog.json")
+            self.assertEqual(self.servis.jsona_aktar(dosya_yolu), 3)
+            diger = KatalogServisi(OyunDeposu())
+            self.assertEqual(diger.jsondan_yukle(dosya_yolu), 3)
+        oyun = diger.oyun_getir(2)
+        self.assertIsInstance(oyun, MultiplayerGame)
+        self.assertEqual(oyun.play_count, 1)
+        self.assertEqual(oyun.status, "published")
+
+    # Bilinmeyen sınıf adı içeren JSON dosyasının reddedildiğini kontrol eder
+    def test_bilinmeyen_siniftan_yukleme(self):
+        with tempfile.TemporaryDirectory() as klasor:
+            dosya_yolu = os.path.join(klasor, "bozuk.json")
+            with open(dosya_yolu, "w", encoding="utf-8") as dosya:
+                json.dump([{"sinif": "MobileGame", "game_id": 9}], dosya)
+            with self.assertRaises(GecersizOyunVerisiHatasi):
+                KatalogServisi(OyunDeposu()).jsondan_yukle(dosya_yolu)
+
+    # Olmayan dosyanın okunmaya çalışıldığında hata verdiğini kontrol eder
+    def test_olmayan_dosyadan_yukleme(self):
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.jsondan_yukle("olmayan_dosya.json")
+
+    # Toplu yayına almada başarısız olanların ayrıca raporlandığını kontrol eder
+    def test_toplu_yayinla(self):
+        self.servis.oyunu_kaldir(3)
+        basarisiz = self.servis.toplu_yayinla([1, 2, 3, 42])
+        self.assertEqual(set(basarisiz), {3, 42})
+        self.assertTrue(self.servis.yayinda_mi(1))
+        self.assertTrue(self.servis.yayinda_mi(2))
+
+    # Tür, durum ve sınıf filtrelerinin birlikte çalıştığını kontrol eder
+    def test_oyunlari_filtrele(self):
+        self.servis.oyun_yayinla(1)
+        sonuc = self.servis.oyunlari_filtrele(genre="Aksiyon", status="published")
+        self.assertEqual([oyun.game_id for oyun in sonuc], [1])
+        sonuc = self.servis.oyunlari_filtrele(oyun_sinifi=VirtualRealityGame)
+        self.assertEqual([oyun.game_id for oyun in sonuc], [3])
+        self.assertEqual(len(self.servis.oyunlari_filtrele()), 3)
 
 
 if __name__ == "__main__":

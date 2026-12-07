@@ -1,4 +1,6 @@
-from .base import GameBase, GecersizOyunVerisiHatasi, GecersizDurumHatasi
+import json
+
+from .base import GameBase, KatalogHatasi, GecersizOyunVerisiHatasi, GecersizDurumHatasi
 
 
 # Tek kişilik, bölümlerden oluşan oyunları temsil eder
@@ -259,3 +261,48 @@ class KatalogServisi:
     # Yayındaki oyunların türlerine göre gereken internet hızlarını döndürür
     def bant_genisligi_raporu(self):
         return {oyun.title: oyun.gereken_bant_genisligi() for oyun in self._depo.duruma_gore_filtrele("published")}
+
+    # Katalogdaki bütün oyunları JSON dosyasına kaydeder
+    def jsona_aktar(self, dosya_yolu):
+        veri = [oyun.sozluge_cevir() for oyun in self._depo.tumunu_getir()]
+        with open(dosya_yolu, "w", encoding="utf-8") as dosya:
+            json.dump(veri, dosya, ensure_ascii=False, indent=2)
+        return len(veri)
+
+    # JSON dosyasındaki oyunları doğru sınıflardan oluşturup kataloğa ekler
+    def jsondan_yukle(self, dosya_yolu):
+        siniflar = {cls.__name__: cls for cls in self.OYUN_SINIFLARI.values()}
+        try:
+            with open(dosya_yolu, encoding="utf-8") as dosya:
+                kayitlar = json.load(dosya)
+        except (OSError, json.JSONDecodeError) as hata:
+            raise GecersizOyunVerisiHatasi(f"Dosya okunamadı: {hata}") from hata
+        eklenen = 0
+        for kayit in kayitlar:
+            oyun_sinifi = siniflar.get(kayit.get("sinif"))
+            if oyun_sinifi is None:
+                raise GecersizOyunVerisiHatasi(f"Bilinmeyen oyun sınıfı: {kayit.get('sinif')}")
+            self.oyun_ekle(oyun_sinifi.sozlukten_olustur(kayit))
+            eklenen += 1
+        return eklenen
+
+    # Birden fazla oyunu tek seferde yayına alır, alınamayanları hata mesajıyla döndürür
+    def toplu_yayinla(self, oyun_idleri):
+        basarisiz = {}
+        for game_id in oyun_idleri:
+            try:
+                self.oyun_yayinla(game_id)
+            except KatalogHatasi as hata:
+                basarisiz[game_id] = str(hata)
+        return basarisiz
+
+    # Tür ve durum filtrelerini birlikte uygulayarak oyunları döndürür
+    def oyunlari_filtrele(self, genre=None, status=None, oyun_sinifi=None):
+        oyunlar = self._depo.tumunu_getir()
+        if genre is not None:
+            oyunlar = [oyun for oyun in oyunlar if oyun.genre == genre.strip().lower()]
+        if status is not None:
+            oyunlar = [oyun for oyun in oyunlar if oyun.status == status]
+        if oyun_sinifi is not None:
+            oyunlar = [oyun for oyun in oyunlar if isinstance(oyun, oyun_sinifi)]
+        return oyunlar
