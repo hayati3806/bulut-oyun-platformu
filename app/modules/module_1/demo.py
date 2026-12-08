@@ -39,11 +39,20 @@ def katalog_demosunu_calistir():
     print("   Tür istatistikleri:", servis.tur_istatistikleri())
     print("   Gereken internet hızları (Mbps):", servis.bant_genisligi_raporu())
 
-    print("\n6) Güncelleme")
+    print("\n6) Oyuncu puanları ve öneriler")
+    for game_id, puan in ((1, 5), (1, 4), (2, 3), (3, 5), (2, 4)):
+        servis.oyun_puanla(game_id, puan)
+    for oyun in servis.en_yuksek_puanlilar(sinir=3):
+        print(f"   {oyun.title}: {oyun.ortalama_puan} puan ({oyun.puan_sayisi} oy)")
+    print("   Premium paketli aksiyon sevene öneriler:", [oyun.title for oyun in servis.oner("premium", "aksiyon")])
+    print("   Tahmini oturum süreleri (dk):", servis.oturum_suresi_raporu())
+    print("   Durum raporu:", servis.durum_raporu())
+
+    print("\n7) Güncelleme")
     servis.oyun_guncelle(1, title="Space Race Deluxe", bolum_sayisi=15)
     print("  ", servis.oyun_getir(1).tanit())
 
-    print("\n7) Hata yönetimi: geçersiz işlemler program çökmeden yakalanıyor")
+    print("\n8) Hata yönetimi: geçersiz işlemler program çökmeden yakalanıyor")
     servis.oyunu_kaldir(3)
     denemeler = [
         ("Kaldırılmış oyunu yayına alma", lambda: servis.oyun_yayinla(3)),
@@ -51,6 +60,7 @@ def katalog_demosunu_calistir():
         ("Boş başlıklı oyun ekleme", lambda: servis.oyun_ekle(SinglePlayerGame(5, "", "aksiyon", "basic", 3))),
         ("Aynı ID ile oyun ekleme", lambda: servis.oyun_ekle(SinglePlayerGame(1, "Kopya", "aksiyon", "basic", 3))),
         ("Olmayan oyunu bulma", lambda: servis.oyun_getir(99)),
+        ("Geçersiz puan verme", lambda: servis.oyun_puanla(1, 10)),
     ]
     for etiket, islem in denemeler:
         try:
@@ -58,7 +68,7 @@ def katalog_demosunu_calistir():
         except KatalogHatasi as hata:
             print(f"   {etiket}: {type(hata).__name__} -> {hata}")
 
-    print("\n8) Oturum modülünün kullanacağı kontrol")
+    print("\n9) Oturum modülünün kullanacağı kontrol")
     for game_id in (1, 3, 4, 99):
         print(f"   {game_id} numaralı oyun yayında mı? {servis.yayinda_mi(game_id)}")
 

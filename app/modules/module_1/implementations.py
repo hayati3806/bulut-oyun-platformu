@@ -37,6 +37,10 @@ class SinglePlayerGame(GameBase):
     def gereken_bant_genisligi(self):
         return 15
 
+    # Bölüm sayısı arttıkça oturumlar uzar, en fazla 90 dakika
+    def tahmini_oturum_suresi(self):
+        return min(90, 30 + self.bolum_sayisi)
+
     # Verilen bölümün oyundaki ilerleme yüzdesini döndürür
     def ilerleme_yuzdesi(self, bolum):
         bolum = self.pozitif_tamsayi_dogrula(bolum, "Bölüm")
@@ -86,6 +90,10 @@ class MultiplayerGame(GameBase):
     def gereken_bant_genisligi(self):
         return 20 + self.en_fazla_oyuncu // 10
 
+    # Kalabalık maçlar daha kısa sürer
+    def tahmini_oturum_suresi(self):
+        return 25 if self.en_fazla_oyuncu >= 50 else 35
+
     # Odada belirtilen oyuncu sayısına yer olup olmadığını döndürür
     def yer_var_mi(self, mevcut_oyuncu):
         mevcut_oyuncu = self.negatif_olmayan_tamsayi_dogrula(mevcut_oyuncu, "Mevcut oyuncu")
@@ -127,6 +135,10 @@ class VirtualRealityGame(GameBase):
     # VR görüntü akışı en yüksek bant genişliğini ister
     def gereken_bant_genisligi(self):
         return 50
+
+    # Göz yorgunluğu nedeniyle VR oturumları kısa tutulur
+    def tahmini_oturum_suresi(self):
+        return 20
 
     # Oyuncunun gözlüğünün bu oyunla uyumlu olup olmadığını döndürür
     def uyumlu_mu(self, gozluk):
@@ -306,3 +318,37 @@ class KatalogServisi:
         if oyun_sinifi is not None:
             oyunlar = [oyun for oyun in oyunlar if isinstance(oyun, oyun_sinifi)]
         return oyunlar
+
+    # Yayındaki oyuna oyuncu puanı ekler ve yeni ortalamayı döndürür
+    def oyun_puanla(self, game_id, puan):
+        oyun = self.oyun_getir(game_id)
+        oyun.puan_ekle(puan)
+        return oyun.ortalama_puan
+
+    # En yüksek puan ortalamasına sahip oyunları döndürür
+    def en_yuksek_puanlilar(self, sinir=3, en_az_puan_sayisi=1):
+        sinir = GameBase.pozitif_tamsayi_dogrula(sinir, "Liste uzunluğu")
+        oyunlar = [oyun for oyun in self._depo.tumunu_getir() if oyun.puan_sayisi >= en_az_puan_sayisi]
+        oyunlar.sort(key=lambda oyun: (oyun.ortalama_puan, oyun.puan_sayisi), reverse=True)
+        return oyunlar[:sinir]
+
+    # Oyuncunun paketine ve sevdiği türe göre oyun önerir
+    def oner(self, paket, sevilen_tur=None, sinir=3):
+        oyunlar = self.pakete_uygun_oyunlar(paket)
+        if sevilen_tur is not None:
+            sevilen_tur = GameBase.metni_temizle(sevilen_tur, "Tür").lower()
+        oyunlar.sort(key=lambda oyun: (oyun.genre != sevilen_tur, -oyun.ortalama_puan, -oyun.play_count))
+        return oyunlar[:sinir]
+
+    # Her durumda kaç oyun olduğunu döndürür
+    def durum_raporu(self):
+        return self._depo.durum_sayilari()
+
+    # Yayındaki her oyunun tahmini oturum süresini kendi türüne göre hesaplar
+    def oturum_suresi_raporu(self):
+        return {oyun.title: oyun.tahmini_oturum_suresi() for oyun in self._depo.duruma_gore_filtrele("published")}
+
+    # Yayında olup en fazla belirtilen sayıda oynanmış oyunları döndürür
+    def az_oynananlar(self, en_fazla_oynanma=0):
+        en_fazla_oynanma = GameBase.negatif_olmayan_tamsayi_dogrula(en_fazla_oynanma, "Oynanma sınırı")
+        return [oyun for oyun in self._depo.duruma_gore_filtrele("published") if oyun.play_count <= en_fazla_oynanma]

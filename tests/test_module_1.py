@@ -463,5 +463,87 @@ class TestKatalogEkOzellikler(unittest.TestCase):
         self.assertEqual(len(self.servis.oyunlari_filtrele()), 3)
 
 
+# Puanlama, öneri ve raporlama özelliklerini test eder
+class TestPuanlamaVeRaporlar(unittest.TestCase):
+
+    # Her testten önce üç oyunu yayında olan bir katalog servisi hazırlar
+    def setUp(self):
+        self.servis = KatalogServisi(OyunDeposu())
+        for oyun in ornek_oyunlar_olustur():
+            self.servis.oyun_ekle(oyun)
+            self.servis.oyun_yayinla(oyun.game_id)
+
+    # Puan ortalamasının doğru hesaplandığını kontrol eder
+    def test_ortalama_puan(self):
+        self.servis.oyun_puanla(1, 5)
+        self.assertEqual(self.servis.oyun_puanla(1, 4), 4.5)
+        oyun = self.servis.oyun_getir(1)
+        self.assertEqual(oyun.puan_sayisi, 2)
+
+    # Puan verilmemiş oyunun ortalamasının 0 olduğunu kontrol eder
+    def test_puan_yokken_ortalama(self):
+        self.assertEqual(self.servis.oyun_getir(2).ortalama_puan, 0.0)
+
+    # Aralık dışındaki ya da tam sayı olmayan puanların reddedildiğini kontrol eder
+    def test_gecersiz_puan(self):
+        for puan in (0, 6, 3.5, "5", True):
+            with self.assertRaises(GecersizOyunVerisiHatasi):
+                self.servis.oyun_puanla(1, puan)
+
+    # Yayında olmayan oyunun puanlanamadığını kontrol eder
+    def test_puan_icin_yayinda_olmali(self):
+        self.servis.oyunu_bakima_al(2)
+        with self.assertRaises(GecersizDurumHatasi):
+            self.servis.oyun_puanla(2, 4)
+
+    # En yüksek puanlı oyunların sıralamasını kontrol eder
+    def test_en_yuksek_puanlilar(self):
+        self.servis.oyun_puanla(1, 3)
+        self.servis.oyun_puanla(2, 5)
+        self.servis.oyun_puanla(3, 4)
+        self.servis.oyun_puanla(3, 4)
+        en_iyiler = self.servis.en_yuksek_puanlilar(sinir=2)
+        self.assertEqual([oyun.game_id for oyun in en_iyiler], [2, 3])
+        self.assertEqual(len(self.servis.en_yuksek_puanlilar(en_az_puan_sayisi=2)), 1)
+
+    # Önerilerin pakete uyduğunu ve sevilen türü öne aldığını kontrol eder
+    def test_oner(self):
+        self.assertEqual([oyun.game_id for oyun in self.servis.oner("basic")], [1])
+        sonuc = self.servis.oner("family", sevilen_tur="macera")
+        self.assertEqual(sonuc[0].game_id, 3)
+        self.assertEqual(len(sonuc), 3)
+
+    # Durum raporunun bütün durumları saydığını kontrol eder
+    def test_durum_raporu(self):
+        self.servis.oyunu_kaldir(3)
+        rapor = self.servis.durum_raporu()
+        self.assertEqual(rapor, {"draft": 0, "published": 2, "maintenance": 0, "removed": 1})
+
+    # Oturum süresi tahminlerinin türe göre farklı olduğunu kontrol eder (çok biçimlilik)
+    def test_oturum_suresi_raporu(self):
+        rapor = self.servis.oturum_suresi_raporu()
+        self.assertEqual(rapor, {"Space Race": 42, "Arena Clash": 25, "Deep Ocean VR": 20})
+
+    # Az oynanan oyunların listelendiğini kontrol eder
+    def test_az_oynananlar(self):
+        self.servis.oynanma_kaydet(1)
+        self.assertEqual({oyun.game_id for oyun in self.servis.az_oynananlar(0)}, {2, 3})
+        self.assertEqual(len(self.servis.az_oynananlar(1)), 3)
+
+    # Puanların JSON sözlüğüne yazılıp geri okunduğunu kontrol eder
+    def test_puanlar_sozlukte(self):
+        self.servis.oyun_puanla(3, 5)
+        veri = self.servis.oyun_getir(3).sozluge_cevir()
+        kopya = VirtualRealityGame.sozlukten_olustur(veri)
+        self.assertEqual(kopya.ortalama_puan, 5.0)
+
+    # Başlığa göre tam eşleşme ve alfabetik sıralamayı kontrol eder
+    def test_depo_baslik_yardimcilari(self):
+        depo = self.servis.depo
+        self.assertEqual(len(depo.basliga_gore_bul("space race")), 1)
+        self.assertEqual(depo.basliga_gore_bul("space"), [])
+        self.assertEqual([oyun.game_id for oyun in depo.basliga_gore_sirala()], [2, 3, 1])
+
+
 if __name__ == "__main__":
     unittest.main()

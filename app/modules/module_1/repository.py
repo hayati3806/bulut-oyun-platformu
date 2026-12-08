@@ -69,6 +69,22 @@ class OyunDeposu:
     def sinifa_gore_filtrele(self, oyun_sinifi):
         return [oyun for oyun in self._oyunlar.values() if isinstance(oyun, oyun_sinifi)]
 
+    # Başlığı verilen metinle tam olarak eşleşen oyunları döndürür
+    def basliga_gore_bul(self, title):
+        title = GameBase.metni_temizle(title, "Başlık").lower()
+        return [oyun for oyun in self._oyunlar.values() if oyun.title.lower() == title]
+
+    # Her durumda kaç oyun olduğunu sözlük olarak döndürür
+    def durum_sayilari(self):
+        sayilar = {status: 0 for status in GameBase.GECERLI_DURUMLAR}
+        for oyun in self._oyunlar.values():
+            sayilar[oyun.status] += 1
+        return sayilar
+
+    # Oyunları başlığa göre alfabetik sıralı döndürür
+    def basliga_gore_sirala(self):
+        return sorted(self._oyunlar.values(), key=lambda oyun: oyun.title.lower())
+
     # Depodaki bütün oyunları siler
     def temizle(self):
         self._oyunlar.clear()

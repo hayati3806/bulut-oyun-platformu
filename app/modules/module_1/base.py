@@ -26,6 +26,8 @@ class GameBase(ABC):
         "maintenance": ("published", "removed"),
         "removed": (),
     }
+    EN_DUSUK_PUAN = 1
+    EN_YUKSEK_PUAN = 5
     _olusturulan_sayisi = 0
 
     # Oyunu oluşturur, yeni oyun taslak ve sıfır oynanma ile başlar
@@ -36,6 +38,7 @@ class GameBase(ABC):
         self.min_tier = min_tier
         self._play_count = 0
         self._status = "draft"
+        self._puanlar = []
         GameBase._olusturulan_sayisi += 1
 
     # Oyunun kimlik numarasını döndürür
@@ -90,6 +93,18 @@ class GameBase(ABC):
     def status(self):
         return self._status
 
+    # Oyuncuların verdiği puanların ortalamasını döndürür, puan yoksa 0
+    @property
+    def ortalama_puan(self):
+        if not self._puanlar:
+            return 0.0
+        return round(sum(self._puanlar) / len(self._puanlar), 2)
+
+    # Oyuna verilen puan sayısını döndürür
+    @property
+    def puan_sayisi(self):
+        return len(self._puanlar)
+
     # Durumu kurallara uygunsa değiştirir, değilse hata fırlatır
     def _durum_degistir(self, yeni_durum):
         if yeni_durum not in self.IZINLI_GECISLER[self._status]:
@@ -118,6 +133,12 @@ class GameBase(ABC):
             raise GecersizDurumHatasi(f"'{self.title}' yayında değil, oynanamaz")
         self._play_count += 1
 
+    # Yayındaki oyuna 1-5 arası puan ekler
+    def puan_ekle(self, puan):
+        if not self.oynanabilir_mi():
+            raise GecersizDurumHatasi(f"'{self.title}' yayında değil, puanlanamaz")
+        self._puanlar.append(self.puani_dogrula(puan))
+
     # Oyunun bilgilerini sözlük olarak döndürür
     def sozluge_cevir(self):
         return {
@@ -128,18 +149,20 @@ class GameBase(ABC):
             "min_tier": self.min_tier,
             "play_count": self.play_count,
             "status": self.status,
+            "puanlar": list(self._puanlar),
         }
 
     # Sözlükteki bilgilerden ilgili alt sınıfın nesnesini oluşturur
     @classmethod
     def sozlukten_olustur(cls, veri):
-        alanlar = {anahtar: deger for anahtar, deger in veri.items() if anahtar not in ("sinif", "play_count", "status")}
+        alanlar = {anahtar: deger for anahtar, deger in veri.items() if anahtar not in ("sinif", "play_count", "status", "puanlar")}
         oyun = cls(**alanlar)
         oyun._play_count = cls.negatif_olmayan_tamsayi_dogrula(veri.get("play_count", 0), "Oynanma sayısı")
         status = veri.get("status", "draft")
         if status not in cls.GECERLI_DURUMLAR:
             raise GecersizOyunVerisiHatasi(f"Geçersiz durum: {status}")
         oyun._status = status
+        oyun._puanlar = [cls.puani_dogrula(puan) for puan in veri.get("puanlar", [])]
         return oyun
 
     # Şimdiye kadar oluşturulan oyun nesnesi sayısını döndürür
@@ -167,6 +190,15 @@ class GameBase(ABC):
         if isinstance(deger, bool) or not isinstance(deger, int) or deger < 0:
             raise GecersizOyunVerisiHatasi(f"{alan_adi} negatif olamaz")
         return deger
+
+    # Puanın izin verilen aralıkta bir tam sayı olduğunu kontrol eder
+    @staticmethod
+    def puani_dogrula(puan):
+        if isinstance(puan, bool) or not isinstance(puan, int):
+            raise GecersizOyunVerisiHatasi("Puan tam sayı olmalı")
+        if not GameBase.EN_DUSUK_PUAN <= puan <= GameBase.EN_YUKSEK_PUAN:
+            raise GecersizOyunVerisiHatasi(f"Puan {GameBase.EN_DUSUK_PUAN}-{GameBase.EN_YUKSEK_PUAN} arasında olmalı")
+        return puan
 
     # Oyunun kısa metin gösterimini döndürür
     def __str__(self):
@@ -199,4 +231,9 @@ class GameBase(ABC):
     # Oyunun akıcı oynanması için gereken internet hızını (Mbps) döndürür
     @abstractmethod
     def gereken_bant_genisligi(self):
+        pass
+
+    # Bir oturumda oyunun ortalama kaç dakika oynandığını tahmin eder
+    @abstractmethod
+    def tahmini_oturum_suresi(self):
         pass
