@@ -3,6 +3,7 @@ from .base import (
     OturumHatasi,
     GecersizOturumVerisiHatasi,
     GecersizOturumDurumuHatasi,
+    EsZamanliOturumHatasi,
 )
 
 
@@ -28,7 +29,7 @@ class StandardSession(GameSessionBase):
     # 1080p biraz daha pahali, 480p biraz daha ucuz
     def maliyet_hesapla(self):
         carpan = self.cozunurluk_carpani(self.cozunurluk)
-        return round(self.duration_minutes * self.DAKIKA_UCRETI * carpan, 2)
+        return round(self.duration_minutes * self.DAKIKA_UCRETI * carpan + self.uzun_sure_ek_ucreti(), 2)
 
     def tanit(self):
         return f"Standart oturum #{self.session_id} - {self.cozunurluk}, {self.duration_minutes} dk"
@@ -84,7 +85,7 @@ class HighQualitySession(GameSessionBase):
     def maliyet_hesapla(self):
         temel = self.duration_minutes * self.DAKIKA_UCRETI
         fark = self.duration_minutes * self.bit_hizi_farki(self.bit_hizi) * self.BIT_HIZI_FARK_UCRETI
-        return round(temel + fark, 2)
+        return round(temel + fark + self.uzun_sure_ek_ucreti(), 2)
 
     def tanit(self):
         return f"Yuksek kalite oturum #{self.session_id} - {self.bit_hizi} Mbps, {self.duration_minutes} dk"
@@ -141,7 +142,7 @@ class LowLatencySession(GameSessionBase):
     def maliyet_hesapla(self):
         temel = self.duration_minutes * self.DAKIKA_UCRETI
         ek = self.duration_minutes * self.gecikme_ek_ucreti(self.gecikme_hedefi_ms)
-        return round(temel + ek, 2)
+        return round(temel + ek + self.uzun_sure_ek_ucreti(), 2)
 
     def tanit(self):
         return f"Dusuk gecikme oturum #{self.session_id} - hedef {self.gecikme_hedefi_ms} ms, {self.duration_minutes} dk"
@@ -170,18 +171,80 @@ class LowLatencySession(GameSessionBase):
         return 0.0
 
 
+# Telefondan oynanan, dusuk cozunurluklu ucuz oturum
+class MobileSession(GameSessionBase):
+    DAKIKA_UCRETI = 0.03
+    MOBIL_VERI_UCRETI = 0.01
+    GECERLI_CIHAZLAR = ["android", "ios"]
+
+    def __init__(self, session_id, player_id, game_id, cihaz="android", mobil_veri=False, duration_minutes=0, status="queued"):
+        super().__init__(session_id, player_id, game_id, duration_minutes, status)
+        self.cihaz = cihaz
+        self.mobil_veri = mobil_veri
+
+    @property
+    def cihaz(self):
+        return self._cihaz
+
+    @cihaz.setter
+    def cihaz(self, deger):
+        if deger not in self.GECERLI_CIHAZLAR:
+            raise GecersizOturumVerisiHatasi(f"Desteklenmeyen cihaz: {deger}")
+        self._cihaz = deger
+
+    @property
+    def mobil_veri(self):
+        return self._mobil_veri
+
+    @mobil_veri.setter
+    def mobil_veri(self, deger):
+        if not isinstance(deger, bool):
+            raise GecersizOturumVerisiHatasi("Mobil veri bilgisi True ya da False olmali.")
+        self._mobil_veri = deger
+
+    # Mobil veriyle oynaniyorsa dakika basina ek ucret alinir
+    def maliyet_hesapla(self):
+        ucret = self.DAKIKA_UCRETI
+        if self.mobil_veri:
+            ucret += self.MOBIL_VERI_UCRETI
+        return round(self.duration_minutes * ucret + self.uzun_sure_ek_ucreti(), 2)
+
+    def tanit(self):
+        baglanti = "mobil veri" if self.mobil_veri else "wifi"
+        return f"Mobil oturum #{self.session_id} - {self.cihaz}, {baglanti}, {self.duration_minutes} dk"
+
+    def tur_adi(self):
+        return "mobile"
+
+    def sozluge_cevir(self):
+        veri = super().sozluge_cevir()
+        veri["cihaz"] = self.cihaz
+        veri["mobil_veri"] = self.mobil_veri
+        return veri
+
+    @classmethod
+    def ios_olustur(cls, session_id, player_id, game_id):
+        return cls(session_id, player_id, game_id, cihaz="ios")
+
+    @staticmethod
+    def cihaz_destekleniyor_mu(cihaz):
+        return cihaz in MobileSession.GECERLI_CIHAZLAR
+
+
 # Oturumlarla ilgili butun islemleri yoneten servis
 class OturumServisi:
     OTURUM_TURLERI = {
         "standard": StandardSession,
         "high_quality": HighQualitySession,
         "low_latency": LowLatencySession,
+        "mobile": MobileSession,
     }
     MAX_ES_ZAMANLI = 3
 
-    def __init__(self, depo, katalog_servisi):
+    def __init__(self, depo, katalog_servisi, tek_oturum_modu=False):
         self._depo = depo
         self._katalog = katalog_servisi
+        self.tek_oturum_modu = tek_oturum_modu
 
     # Katalogda yayinda olan oyun icin yeni oturum acar ve baslatir
     def oturum_baslat(self, tur, player_id, game_id, **ek_ozellikler):
@@ -189,8 +252,9 @@ class OturumServisi:
             raise GecersizOturumVerisiHatasi(f"Bilinmeyen oturum turu: {tur}")
         if not self._katalog.yayinda_mi(game_id):
             raise OturumHatasi(f"{game_id} numarali oyun yayinda degil, oturum baslatilamaz.")
-        if self.es_zamanli_oturum_sayisi(player_id) >= self.MAX_ES_ZAMANLI:
-            raise OturumHatasi(f"{player_id} ayni anda en fazla {self.MAX_ES_ZAMANLI} oturum acabilir.")
+        limit = 1 if self.tek_oturum_modu else self.MAX_ES_ZAMANLI
+        if self.es_zamanli_oturum_sayisi(player_id) >= limit:
+            raise EsZamanliOturumHatasi(f"{player_id} ayni anda en fazla {limit} oturum acabilir.")
 
         sinif = self.OTURUM_TURLERI[tur]
         oturum = sinif(self._depo.yeni_id(), player_id, game_id, **ek_ozellikler)
