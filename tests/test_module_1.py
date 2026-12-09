@@ -545,5 +545,135 @@ class TestPuanlamaVeRaporlar(unittest.TestCase):
         self.assertEqual([oyun.game_id for oyun in depo.basliga_gore_sirala()], [2, 3, 1])
 
 
+# Öne çıkanlar, değişiklik geçmişi, gelişmiş arama ve otomatik ID özelliklerini test eder
+class TestOneCikanlarVeGecmis(unittest.TestCase):
+
+    # Her testten önce üç oyunu yayında olan bir katalog servisi hazırlar
+    def setUp(self):
+        self.servis = KatalogServisi(OyunDeposu())
+        for oyun in ornek_oyunlar_olustur():
+            self.servis.oyun_ekle(oyun)
+            self.servis.oyun_yayinla(oyun.game_id)
+
+    # ID verilmeden oluşturulan oyuna sıradaki numaranın atandığını kontrol eder
+    def test_otomatik_id(self):
+        oyun = self.servis.oyun_olustur("vr", title="Sky VR", genre="uçuş", min_tier="premium", gerekli_gozluk="Valve Index")
+        self.assertEqual(oyun.game_id, 4)
+        self.assertEqual(OyunDeposu().siradaki_id(), 1)
+
+    # Öne çıkarma ve listeden çıkarma işlemlerini kontrol eder
+    def test_one_cikar_ve_cikar(self):
+        self.servis.one_cikar(2)
+        self.servis.one_cikar(1)
+        self.assertEqual([oyun.game_id for oyun in self.servis.one_cikanlar()], [2, 1])
+        self.servis.one_cikanlardan_cikar(2)
+        self.assertEqual([oyun.game_id for oyun in self.servis.one_cikanlar()], [1])
+
+    # Aynı oyunun iki kez öne çıkarılamadığını ve olmayanın çıkarılamadığını kontrol eder
+    def test_one_cikarma_hatalari(self):
+        self.servis.one_cikar(1)
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.one_cikar(1)
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.one_cikanlardan_cikar(3)
+
+    # Yayında olmayan oyunun öne çıkarılamadığını ve listeden düştüğünü kontrol eder
+    def test_one_cikan_yayinda_olmali(self):
+        self.servis.one_cikar(3)
+        self.servis.oyunu_bakima_al(3)
+        self.assertEqual(self.servis.one_cikanlar(), [])
+        with self.assertRaises(GecersizDurumHatasi):
+            self.servis.one_cikar(3)
+
+    # Öne çıkanlar sınırının aşılamadığını kontrol eder
+    def test_one_cikanlar_siniri(self):
+        for numara in range(4, 7):
+            self.servis.oyun_olustur("tek", title=f"Oyun {numara}", genre="aksiyon", min_tier="basic", bolum_sayisi=3)
+            self.servis.oyun_yayinla(numara)
+        for game_id in range(1, 6):
+            self.servis.one_cikar(game_id)
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.one_cikar(6)
+
+    # Güncellemelerin eski ve yeni değerleriyle kaydedildiğini kontrol eder
+    def test_degisiklik_gecmisi(self):
+        self.servis.oyun_guncelle(1, title="Space Race 2")
+        self.servis.oyun_guncelle(2, en_fazla_oyuncu=100)
+        gecmis = self.servis.degisiklik_gecmisi(1)
+        self.assertEqual(gecmis, [{"game_id": 1, "alan": "title", "eski": "Space Race", "yeni": "Space Race 2"}])
+        self.assertEqual(len(self.servis.degisiklik_gecmisi()), 2)
+
+    # Hatalı alan içeren güncellemenin hiçbir alanı değiştirmediğini kontrol eder
+    def test_guncelleme_ya_hep_ya_hic(self):
+        with self.assertRaises(GecersizOyunVerisiHatasi):
+            self.servis.oyun_guncelle(1, title="Yeni", en_fazla_oyuncu=5)
+        self.assertEqual(self.servis.oyun_getir(1).title, "Space Race")
+        self.assertEqual(self.servis.degisiklik_gecmisi(), [])
+
+    # Gelişmiş aramada ölçütlerin birlikte uygulandığını kontrol eder
+    def test_gelismis_arama(self):
+        self.servis.oyun_puanla(2, 5)
+        self.servis.oyun_puanla(1, 2)
+        self.assertEqual([oyun.game_id for oyun in self.servis.gelismis_arama(genre="aksiyon", en_dusuk_puan=3)], [2])
+        self.assertEqual([oyun.game_id for oyun in self.servis.gelismis_arama(kelime="ocean")], [3])
+        self.assertEqual([oyun.game_id for oyun in self.servis.gelismis_arama(paket="basic")], [1])
+
+    # Gelişmiş aramanın istenirse yayında olmayanları da getirdiğini kontrol eder
+    def test_gelismis_arama_yayinda_olmayanlar(self):
+        self.servis.oyunu_bakima_al(1)
+        self.assertEqual(len(self.servis.gelismis_arama()), 2)
+        self.assertEqual(len(self.servis.gelismis_arama(sadece_yayindakiler=False)), 3)
+
+    # Katalog raporunun temel bilgileri içerdiğini kontrol eder
+    def test_katalog_raporu(self):
+        self.servis.oynanma_kaydet(2)
+        self.servis.oyun_puanla(3, 4)
+        rapor = self.servis.katalog_raporu()
+        self.assertIn("Toplam oyun: 3", rapor)
+        self.assertIn("En çok oynanan tür: aksiyon", rapor)
+        self.assertIn("Deep Ocean VR (4.0)", rapor)
+
+    # Sadece kaldırılmış oyunların kalıcı silinebildiğini kontrol eder
+    def test_oyunu_sil(self):
+        with self.assertRaises(GecersizDurumHatasi):
+            self.servis.oyunu_sil(1)
+        self.servis.oyunu_kaldir(1)
+        silinen = self.servis.oyunu_sil(1)
+        self.assertEqual(silinen.title, "Space Race")
+        self.assertNotIn(1, self.servis.depo)
+        with self.assertRaises(OyunBulunamadiHatasi):
+            self.servis.oyun_getir(1)
+
+    # Türdeki en çok oynanan oyunu bulmayı kontrol eder
+    def test_turdeki_en_cok_oynanan(self):
+        self.servis.oynanma_kaydet(1)
+        self.servis.oynanma_kaydet(1)
+        self.servis.oynanma_kaydet(2)
+        self.assertEqual(self.servis.turdeki_en_cok_oynanan("aksiyon").game_id, 1)
+        self.assertIsNone(self.servis.turdeki_en_cok_oynanan("spor"))
+
+    # Tanıtımların tür adına göre gruplandığını kontrol eder (çok biçimlilik)
+    def test_ture_gore_tanitimlar(self):
+        gruplar = self.servis.ture_gore_tanitimlar()
+        self.assertEqual(set(gruplar), {"Tek oyunculu", "Çok oyunculu", "Sanal gerçeklik"})
+        self.assertIn("64 kişilik", gruplar["Çok oyunculu"][0])
+
+    # Sınıf ve statik metotların nesne oluşturmadan da çalıştığını kontrol eder
+    def test_sinif_ve_statik_metotlar(self):
+        self.assertEqual(GameBase.metni_temizle("  Oyun ", "Başlık"), "Oyun")
+        self.assertEqual(GameBase.puani_dogrula(3), 3)
+        oyun = SinglePlayerGame.sozlukten_olustur({"game_id": 7, "title": "T", "genre": "g", "min_tier": "basic", "bolum_sayisi": 2})
+        self.assertIsInstance(oyun, SinglePlayerGame)
+        self.assertEqual(oyun.status, "draft")
+
+    # Metin gösterimlerinin ve eşitlik karşılaştırmasının doğru çalıştığını kontrol eder
+    def test_metin_gosterimi_ve_esitlik(self):
+        oyun = self.servis.oyun_getir(2)
+        self.assertEqual(str(oyun), "[2] Arena Clash (Çok oyunculu, aksiyon) - published")
+        self.assertEqual(repr(oyun), "MultiplayerGame(game_id=2, title='Arena Clash')")
+        self.assertEqual(oyun, MultiplayerGame(2, "Başka", "spor", "basic", 4))
+        self.assertNotEqual(oyun, self.servis.oyun_getir(1))
+
+
 if __name__ == "__main__":
     unittest.main()

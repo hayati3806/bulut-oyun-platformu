@@ -158,11 +158,14 @@ class KatalogServisi:
         "coklu": MultiplayerGame,
         "vr": VirtualRealityGame,
     }
+    EN_FAZLA_ONE_CIKAN = 5
     GUNCELLENEBILIR_ALANLAR = ("title", "genre", "min_tier", "bolum_sayisi", "en_fazla_oyuncu", "gerekli_gozluk")
 
     # Servisi verilen depo ile oluşturur
     def __init__(self, depo):
         self._depo = depo
+        self._one_cikan_idler = []
+        self._gecmis = []
 
     # Servisin kullandığı depoyu döndürür
     @property
@@ -173,11 +176,12 @@ class KatalogServisi:
     def oyun_ekle(self, oyun):
         return self._depo.ekle(oyun)
 
-    # Tür kısaltmasına göre doğru sınıftan oyun oluşturup kataloğa ekler
+    # Tür kısaltmasına göre doğru sınıftan oyun oluşturup kataloğa ekler, ID verilmezse otomatik atar
     def oyun_olustur(self, tur_kodu, **veri):
         oyun_sinifi = self.OYUN_SINIFLARI.get(tur_kodu)
         if oyun_sinifi is None:
             raise GecersizOyunVerisiHatasi(f"Bilinmeyen oyun türü: {tur_kodu}")
+        veri.setdefault("game_id", self._depo.siradaki_id())
         return self.oyun_ekle(oyun_sinifi(**veri))
 
     # Kimlik numarasına göre oyunu döndürür
@@ -189,10 +193,13 @@ class KatalogServisi:
         oyun = self.oyun_getir(game_id)
         if oyun.status == "removed":
             raise GecersizDurumHatasi("Kaldırılmış oyun güncellenemez")
-        for alan, deger in degisiklikler.items():
+        for alan in degisiklikler:
             if alan not in self.GUNCELLENEBILIR_ALANLAR or not hasattr(oyun, alan):
                 raise GecersizOyunVerisiHatasi(f"'{alan}' alanı bu oyunda güncellenemez")
+        for alan, deger in degisiklikler.items():
+            eski_deger = getattr(oyun, alan)
             setattr(oyun, alan, deger)
+            self._gecmis.append({"game_id": game_id, "alan": alan, "eski": eski_deger, "yeni": getattr(oyun, alan)})
         return oyun
 
     # Oyunu yayına alır
@@ -352,3 +359,80 @@ class KatalogServisi:
     def az_oynananlar(self, en_fazla_oynanma=0):
         en_fazla_oynanma = GameBase.negatif_olmayan_tamsayi_dogrula(en_fazla_oynanma, "Oynanma sınırı")
         return [oyun for oyun in self._depo.duruma_gore_filtrele("published") if oyun.play_count <= en_fazla_oynanma]
+
+    # Yayındaki bir oyunu öne çıkanlar listesine ekler
+    def one_cikar(self, game_id):
+        oyun = self.oyun_getir(game_id)
+        if not oyun.oynanabilir_mi():
+            raise GecersizDurumHatasi("Sadece yayındaki oyunlar öne çıkarılabilir")
+        if game_id in self._one_cikan_idler:
+            raise GecersizOyunVerisiHatasi(f"'{oyun.title}' zaten öne çıkanlarda")
+        if len(self._one_cikan_idler) >= self.EN_FAZLA_ONE_CIKAN:
+            raise GecersizOyunVerisiHatasi(f"En fazla {self.EN_FAZLA_ONE_CIKAN} oyun öne çıkarılabilir")
+        self._one_cikan_idler.append(game_id)
+
+    # Oyunu öne çıkanlar listesinden çıkarır
+    def one_cikanlardan_cikar(self, game_id):
+        if game_id not in self._one_cikan_idler:
+            raise GecersizOyunVerisiHatasi(f"{game_id} numaralı oyun öne çıkanlarda değil")
+        self._one_cikan_idler.remove(game_id)
+
+    # Öne çıkanlardan hâlâ yayında olan oyunları ekleniş sırasıyla döndürür
+    def one_cikanlar(self):
+        return [oyun for oyun in self._depo.idlere_gore_bul(self._one_cikan_idler) if oyun.oynanabilir_mi()]
+
+    # Güncelleme geçmişini, istenirse tek bir oyun için döndürür
+    def degisiklik_gecmisi(self, game_id=None):
+        if game_id is None:
+            return list(self._gecmis)
+        return [girdi for girdi in self._gecmis if girdi["game_id"] == game_id]
+
+    # Kelime, tür, paket ve en düşük puan ölçütlerini birlikte uygulayarak arar
+    def gelismis_arama(self, kelime=None, genre=None, paket=None, en_dusuk_puan=0, sadece_yayindakiler=True):
+        oyunlar = self.pakete_uygun_oyunlar(paket) if paket is not None else self._depo.tumunu_getir()
+        if sadece_yayindakiler:
+            oyunlar = [oyun for oyun in oyunlar if oyun.oynanabilir_mi()]
+        if kelime is not None:
+            kelime = GameBase.metni_temizle(kelime, "Arama kelimesi").lower()
+            oyunlar = [oyun for oyun in oyunlar if kelime in oyun.title.lower()]
+        if genre is not None:
+            genre = GameBase.metni_temizle(genre, "Tür").lower()
+            oyunlar = [oyun for oyun in oyunlar if oyun.genre == genre]
+        return [oyun for oyun in oyunlar if oyun.ortalama_puan >= en_dusuk_puan]
+
+    # Kataloğun genel durumunu özetleyen çok satırlı raporu üretir
+    def katalog_raporu(self):
+        oyunlar = self._depo.tumunu_getir()
+        satirlar = ["=== KATALOG RAPORU ===", f"Toplam oyun: {len(oyunlar)}"]
+        for status, count in self.durum_raporu().items():
+            satirlar.append(f"  {status}: {count}")
+        istatistik = self.tur_istatistikleri()
+        if istatistik:
+            en_yogun = max(istatistik, key=lambda genre: istatistik[genre]["oynanma"])
+            satirlar.append(f"En çok oynanan tür: {en_yogun} ({istatistik[en_yogun]['oynanma']} kez)")
+        en_iyiler = self.en_yuksek_puanlilar(sinir=1)
+        if en_iyiler:
+            satirlar.append(f"En yüksek puanlı oyun: {en_iyiler[0].title} ({en_iyiler[0].ortalama_puan})")
+        satirlar.append(f"Öne çıkan oyun sayısı: {len(self.one_cikanlar())}")
+        return "\n".join(satirlar)
+
+    # Kaldırılmış oyunu depodan tamamen siler, diğer durumdaki oyunlar silinemez
+    def oyunu_sil(self, game_id):
+        oyun = self.oyun_getir(game_id)
+        if oyun.status != "removed":
+            raise GecersizDurumHatasi("Sadece kaldırılmış oyunlar kalıcı olarak silinebilir")
+        if game_id in self._one_cikan_idler:
+            self._one_cikan_idler.remove(game_id)
+        return self._depo.sil(game_id)
+
+    # Belirtilen türde en çok oynanan oyunu döndürür, türde oyun yoksa None
+    def turdeki_en_cok_oynanan(self, genre):
+        oyunlar = self._depo.ture_gore_filtrele(genre)
+        return max(oyunlar, key=lambda oyun: oyun.play_count, default=None)
+
+    # Oyunların çok biçimli tanıtımlarını tür adına göre gruplar
+    def ture_gore_tanitimlar(self):
+        gruplar = {}
+        for oyun in self._depo.basliga_gore_sirala():
+            gruplar.setdefault(oyun.oyun_turu(), []).append(oyun.tanit())
+        return gruplar

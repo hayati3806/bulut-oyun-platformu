@@ -85,6 +85,14 @@ class OyunDeposu:
     def basliga_gore_sirala(self):
         return sorted(self._oyunlar.values(), key=lambda oyun: oyun.title.lower())
 
+    # Verilen kimlik numaralarındaki oyunları, bulunamayanları atlayarak döndürür
+    def idlere_gore_bul(self, oyun_idleri):
+        return [self._oyunlar[game_id] for game_id in oyun_idleri if game_id in self._oyunlar]
+
+    # Yeni eklenecek oyun için sıradaki boş kimlik numarasını döndürür
+    def siradaki_id(self):
+        return max(self._oyunlar, default=0) + 1
+
     # Depodaki bütün oyunları siler
     def temizle(self):
         self._oyunlar.clear()

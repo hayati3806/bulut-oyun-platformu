@@ -48,9 +48,18 @@ def katalog_demosunu_calistir():
     print("   Tahmini oturum süreleri (dk):", servis.oturum_suresi_raporu())
     print("   Durum raporu:", servis.durum_raporu())
 
-    print("\n7) Güncelleme")
+    print("\n7) Güncelleme ve değişiklik geçmişi")
     servis.oyun_guncelle(1, title="Space Race Deluxe", bolum_sayisi=15)
     print("  ", servis.oyun_getir(1).tanit())
+    for girdi in servis.degisiklik_gecmisi(1):
+        print(f"   {girdi['alan']}: {girdi['eski']} -> {girdi['yeni']}")
+
+    print("\n7b) Öne çıkanlar ve gelişmiş arama")
+    servis.one_cikar(2)
+    servis.one_cikar(1)
+    print("   Öne çıkanlar:", [oyun.title for oyun in servis.one_cikanlar()])
+    print("   Aksiyon, en az 4 puan:", [oyun.title for oyun in servis.gelismis_arama(genre="aksiyon", en_dusuk_puan=4)])
+    print(servis.katalog_raporu())
 
     print("\n8) Hata yönetimi: geçersiz işlemler program çökmeden yakalanıyor")
     servis.oyunu_kaldir(3)
