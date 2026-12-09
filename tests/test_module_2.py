@@ -5,9 +5,11 @@ from app.modules.module_2 import (
     OturumHatasi,
     GecersizOturumVerisiHatasi,
     GecersizOturumDurumuHatasi,
+    EsZamanliOturumHatasi,
     StandardSession,
     HighQualitySession,
     LowLatencySession,
+    MobileSession,
     OturumServisi,
     OturumDeposu,
 )
@@ -311,8 +313,8 @@ class TestMaliyetHesabi(unittest.TestCase):
         self.assertEqual(oturum.maliyet_hesapla(), 3.6)
 
     def test_standart_480p(self):
-        oturum = StandardSession(1, "efe", 1, cozunurluk="480p", duration_minutes=100)
-        self.assertEqual(oturum.maliyet_hesapla(), 4.0)
+        oturum = StandardSession(1, "efe", 1, cozunurluk="480p", duration_minutes=50)
+        self.assertEqual(oturum.maliyet_hesapla(), 2.0)
 
     def test_yuksek_kalite_temel_bit_hizi(self):
         oturum = HighQualitySession(1, "efe", 1, bit_hizi=20, duration_minutes=60)
@@ -593,6 +595,128 @@ class TestOturumServisi(unittest.TestCase):
         self.servis.oturum_bitir(oturum.session_id)
         self.servis.oturum_sil(oturum.session_id)
         self.assertEqual(self.depo.sayi(), 0)
+
+
+# 60 dakikayi gecen oturumlarda saatlik ek ucret testleri
+class TestUzunSureEkUcreti(unittest.TestCase):
+    def test_60_dakikada_ek_ucret_yok(self):
+        oturum = StandardSession(1, "efe", 1, duration_minutes=60)
+        self.assertEqual(oturum.uzun_sure_ek_ucreti(), 0)
+
+    def test_61_dakikada_bir_saat_ek_ucret(self):
+        oturum = StandardSession(1, "efe", 1, duration_minutes=61)
+        self.assertEqual(oturum.uzun_sure_ek_ucreti(), 0.5)
+
+    def test_120_dakikada_bir_saat_ek_ucret(self):
+        oturum = StandardSession(1, "efe", 1, duration_minutes=120)
+        self.assertEqual(oturum.uzun_sure_ek_ucreti(), 0.5)
+
+    def test_150_dakikada_iki_saat_ek_ucret(self):
+        oturum = StandardSession(1, "efe", 1, duration_minutes=150)
+        self.assertEqual(oturum.uzun_sure_ek_ucreti(), 1.0)
+
+    def test_standart_maliyete_eklenir(self):
+        oturum = StandardSession(1, "efe", 1, duration_minutes=100)
+        self.assertEqual(oturum.maliyet_hesapla(), 5.5)
+
+    def test_yuksek_kalite_maliyete_eklenir(self):
+        oturum = HighQualitySession(1, "efe", 1, bit_hizi=20, duration_minutes=90)
+        self.assertEqual(oturum.maliyet_hesapla(), 11.3)
+
+    def test_dusuk_gecikme_maliyete_eklenir(self):
+        oturum = LowLatencySession(1, "efe", 1, gecikme_hedefi_ms=80, duration_minutes=90)
+        self.assertEqual(oturum.maliyet_hesapla(), 7.7)
+
+    def test_mobil_maliyete_eklenir(self):
+        oturum = MobileSession(1, "efe", 1, duration_minutes=180)
+        self.assertEqual(oturum.maliyet_hesapla(), 6.4)
+
+
+# Ayni oyuncunun ayni anda ikinci oturum acamamasi testleri
+class TestTekOturumModu(unittest.TestCase):
+    def setUp(self):
+        self.servis = OturumServisi(OturumDeposu(), SahteKatalog(), tek_oturum_modu=True)
+
+    def test_ikinci_oturum_acilamaz(self):
+        self.servis.oturum_baslat("standard", "efe", 1)
+        with self.assertRaises(EsZamanliOturumHatasi):
+            self.servis.oturum_baslat("low_latency", "efe", 2)
+
+    def test_duraklatilmis_oturum_da_sayilir(self):
+        oturum = self.servis.oturum_baslat("standard", "efe", 1)
+        self.servis.oturum_duraklat(oturum.session_id)
+        with self.assertRaises(EsZamanliOturumHatasi):
+            self.servis.oturum_baslat("standard", "efe", 1)
+
+    def test_bitince_yeni_oturum_acilir(self):
+        oturum = self.servis.oturum_baslat("standard", "efe", 1)
+        self.servis.oturum_bitir(oturum.session_id)
+        yeni = self.servis.oturum_baslat("standard", "efe", 1)
+        self.assertEqual(yeni.status, "running")
+
+    def test_farkli_oyuncu_acabilir(self):
+        self.servis.oturum_baslat("standard", "efe", 1)
+        oturum = self.servis.oturum_baslat("standard", "ali", 1)
+        self.assertEqual(oturum.player_id, "ali")
+
+    def test_hata_oturum_hatasindan_turer(self):
+        self.assertTrue(issubclass(EsZamanliOturumHatasi, OturumHatasi))
+
+
+# Yeni eklenen MobileSession testleri
+class TestMobileSession(unittest.TestCase):
+    def test_olusturma(self):
+        oturum = MobileSession(1, "efe", 1)
+        self.assertEqual(oturum.cihaz, "android")
+        self.assertFalse(oturum.mobil_veri)
+        self.assertEqual(oturum.tur_adi(), "mobile")
+
+    def test_gecersiz_cihaz(self):
+        with self.assertRaises(GecersizOturumVerisiHatasi):
+            MobileSession(1, "efe", 1, cihaz="windows")
+
+    def test_mobil_veri_bool_olmali(self):
+        with self.assertRaises(GecersizOturumVerisiHatasi):
+            MobileSession(1, "efe", 1, mobil_veri="evet")
+
+    def test_wifi_maliyeti(self):
+        oturum = MobileSession(1, "efe", 1, duration_minutes=60)
+        self.assertEqual(oturum.maliyet_hesapla(), 1.8)
+
+    def test_mobil_veri_maliyeti(self):
+        oturum = MobileSession(1, "efe", 1, mobil_veri=True, duration_minutes=60)
+        self.assertEqual(oturum.maliyet_hesapla(), 2.4)
+
+    def test_tanit(self):
+        oturum = MobileSession(1, "efe", 1, cihaz="ios", mobil_veri=True)
+        self.assertIn("ios", oturum.tanit())
+        self.assertIn("mobil veri", oturum.tanit())
+
+    def test_ios_olustur(self):
+        self.assertEqual(MobileSession.ios_olustur(1, "efe", 1).cihaz, "ios")
+
+    def test_cihaz_destekleniyor_mu(self):
+        self.assertTrue(MobileSession.cihaz_destekleniyor_mu("android"))
+        self.assertFalse(MobileSession.cihaz_destekleniyor_mu("ps5"))
+
+    def test_sozluk_donusumu(self):
+        ilk = MobileSession(3, "efe", 2, cihaz="ios", mobil_veri=True, duration_minutes=20)
+        kopya = MobileSession.sozlukten_olustur(ilk.sozluge_cevir())
+        self.assertEqual(kopya.cihaz, "ios")
+        self.assertTrue(kopya.mobil_veri)
+
+    def test_servisten_baslatilir(self):
+        servis = OturumServisi(OturumDeposu(), SahteKatalog())
+        oturum = servis.oturum_baslat("mobile", "efe", 1, cihaz="ios")
+        self.assertIsInstance(oturum, MobileSession)
+        self.assertIn("mobile", OturumServisi.desteklenen_turler())
+
+    def test_cok_bicimlilige_katilir(self):
+        oturumlar = [
+            StandardSession(1, "efe", 1, duration_minutes=60),
+            MobileSession(2, "efe", 1, duration_minutes=60),
+        ]
+        self.assertEqual([o.maliyet_hesapla() for o in oturumlar], [3.0, 1.8])
 
 
 if __name__ == "__main__":
