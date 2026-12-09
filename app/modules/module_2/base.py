@@ -1,3 +1,4 @@
+import math
 from abc import ABC, abstractmethod
 
 
@@ -16,6 +17,11 @@ class GecersizOturumDurumuHatasi(OturumHatasi):
     pass
 
 
+# Bir oyuncu ayni anda izin verilenden fazla oturum acmaya calisirsa
+class EsZamanliOturumHatasi(OturumHatasi):
+    pass
+
+
 # Butun oturum turlerinin ortak soyut sinifi
 class GameSessionBase(ABC):
     GECERLI_DURUMLAR = ["queued", "running", "paused", "finished"]
@@ -26,6 +32,8 @@ class GameSessionBase(ABC):
         "finished": [],
     }
     _olusturulan_sayisi = 0
+    UCRETSIZ_SURE = 60
+    SAATLIK_EK_UCRET = 0.5
 
     def __init__(self, session_id, player_id, game_id, duration_minutes=0, status="queued"):
         self.session_id = session_id
@@ -141,6 +149,13 @@ class GameSessionBase(ABC):
         if not isinstance(dakika, (int, float)) or isinstance(dakika, bool) or dakika <= 0:
             raise GecersizOturumVerisiHatasi("Eklenecek sure pozitif sayi olmali.")
         self.duration_minutes = self.duration_minutes + dakika
+
+    # 60 dakikayi gecen her baslamis saat icin ek ucret
+    def uzun_sure_ek_ucreti(self):
+        if self.duration_minutes <= self.UCRETSIZ_SURE:
+            return 0
+        fazla_saat = math.ceil((self.duration_minutes - self.UCRETSIZ_SURE) / 60)
+        return fazla_saat * self.SAATLIK_EK_UCRET
 
     def aktif_mi(self):
         return self.status in ("running", "paused")
