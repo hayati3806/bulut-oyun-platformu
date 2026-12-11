@@ -283,6 +283,17 @@ class TestDurumGecisleri(unittest.TestCase):
         with self.assertRaises(GecersizOturumVerisiHatasi):
             self.oturum.sure_ekle(-5)
 
+    def test_status_ile_bitmis_oturum_geri_alinamaz(self):
+        self.oturum.baslat()
+        self.oturum.bitir()
+        with self.assertRaises(GecersizOturumDurumuHatasi):
+            self.oturum.status = "queued"
+        self.assertEqual(self.oturum.status, "finished")
+
+    def test_status_ile_izinli_gecis_yapilir(self):
+        self.oturum.status = "running"
+        self.assertEqual(self.oturum.status, "running")
+
     def test_yuksek_kalite_bit_hizi_degistir(self):
         oturum = HighQualitySession(2, "efe", 1, bit_hizi=30)
         oturum.baslat()
